@@ -1,11 +1,13 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { Image } from 'expo-image';
 import { parseGoal } from '../../shared/domain.ts';
 import { problemText, useApp } from '../mobile/state.tsx';
 import type { AlbumRecord } from '../mobile/store.ts';
-import { Banner, Button, Field, Page, styles } from '../mobile/ui.tsx';
+import { Banner, Button, colors, Field, Page, styles } from '../mobile/ui.tsx';
 
+import photos from '../media/practice-photos.json';
 import { Practice } from '../mobile/Practice.tsx';
 import { endpoint } from '../mobile/cloud.ts';
 
@@ -48,14 +50,27 @@ export default function Home() {
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
         {!creating && (
           <>
-            <Text style={styles.h1}>{albums.length ? 'Your albums' : 'Your wedding shortlist'}</Text>
-            {!albums.length && (
-              <Text style={styles.body}>
-                Add your wedding photos, then swipe to choose your favourites.
-              </Text>
+            {albums.length ? (
+              <View style={styles.between}>
+                <Text style={[styles.h1, { flex: 1 }]}>Your albums</Text>
+                <Button label="+ New album" appearance="primary" onPress={() => setCreating(true)} />
+              </View>
+            ) : (
+              <>
+                <View style={home.mosaic} accessible={false}>
+                  <Image source={photos[1]} contentFit="cover" style={home.featured} accessible={false} />
+                  <View style={home.mosaicSide}>
+                    <Image source={photos[0]} contentFit="cover" style={home.detail} accessible={false} />
+                    <Image source={photos[2]} contentFit="cover" style={home.detail} accessible={false} />
+                  </View>
+                </View>
+                <Text style={styles.h1}>Choose your wedding photos</Text>
+                <Text style={styles.body}>
+                  Add photos from your phone and swipe to make your shortlist.
+                </Text>
+                <Button label="New album" appearance="primary" onPress={() => setCreating(true)} />
+              </>
             )}
-            <Button label="New album" appearance="primary" onPress={() => setCreating(true)} />
-            <Button label="Try a 3-photo demo" appearance="quiet" onPress={() => setPractice(true)} />
           </>
         )}
         {creating && (
@@ -117,19 +132,33 @@ export default function Home() {
         )}
         {!creating &&
           albums.map((album) => (
-            <View key={album.id} style={[styles.panel, styles.between]}>
+            <Pressable
+              key={album.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${album.title}`}
+              onPress={() => router.push({ pathname: '/album/[id]', params: { id: album.id } })}
+              style={({ pressed }) => [
+                styles.panel,
+                styles.between,
+                pressed && { backgroundColor: colors.rose },
+              ]}
+            >
               <View style={{ flex: 1 }}>
                 <Text style={styles.title}>{album.title}</Text>
                 <Text style={styles.meta}>
                   {album.mode === 'local' ? 'On this phone' : 'Choose together'}
                 </Text>
               </View>
-              <Button
-                label="Open"
-                onPress={() => router.push({ pathname: '/album/[id]', params: { id: album.id } })}
-              />
-            </View>
+              <Text style={home.open}>→</Text>
+            </Pressable>
           ))}
+        {!creating && (
+          <Button
+            label="Try a 3-photo demo"
+            appearance={albums.length ? 'quiet' : 'outline'}
+            onPress={() => setPractice(true)}
+          />
+        )}
       </ScrollView>
       {practice && (
         <Practice
@@ -143,3 +172,18 @@ export default function Home() {
     </Page>
   );
 }
+
+const home = StyleSheet.create({
+  mosaic: {
+    flexDirection: 'row',
+    gap: 5,
+    height: 246,
+    borderRadius: 22,
+    overflow: 'hidden',
+    backgroundColor: colors.rose,
+  },
+  featured: { flex: 1.5 },
+  mosaicSide: { flex: 1, gap: 5 },
+  detail: { flex: 1 },
+  open: { color: colors.accent, fontSize: 21, fontWeight: '600' },
+});

@@ -98,8 +98,8 @@ export class Api {
   album(id: string, after?: number) {
     return this.request<Album | null>(`/albums/${id}${after === undefined ? '' : '?after=' + after}`);
   }
-  create(id: string, title: string, goals?: Album['goals']) {
-    return this.request<Summary>('/albums', 'POST', { id, title, goals });
+  create(id: string, title: string, goals?: Album['goals'], functionNames?: Album['functionNames']) {
+    return this.request<Summary>('/albums', 'POST', { id, title, goals, functionNames });
   }
   checkout(id: string, market: 'india' | 'global') {
     return this.request<Checkout>(`/albums/${id}/checkout`, 'POST', { market });
@@ -136,6 +136,9 @@ export class Api {
   }
   event(id: string, photoId: string, event: WeddingFunction) {
     return this.request<object>(`/albums/${id}/event`, 'PUT', { photoId, event });
+  }
+  functionName(id: string, functionId: WeddingFunction, name: string) {
+    return this.request<object>(`/albums/${id}/function-name`, 'PUT', { functionId, name });
   }
   partner(id: string, memberId: Member['id'] | null) {
     return this.request<object>(`/albums/${id}/partner`, 'PUT', { memberId });

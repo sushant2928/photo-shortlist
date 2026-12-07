@@ -8,7 +8,14 @@ import { actor, credentials, organiser, sessionCookie } from './auth.ts';
 import type { AppConfig } from './config.ts';
 import { confirmPayment, HttpError, startCheckout, testPayment } from './payments.ts';
 import { now, randomToken, sha, type Store } from './store.ts';
-import { functions, makeGoals, sides, type Side } from '../shared/domain.ts';
+import {
+  albumFunctions,
+  makeGoals,
+  parseFunctionName,
+  sides,
+  type FunctionName,
+  type Side,
+} from '../shared/domain.ts';
 import type { UploadMeta } from '../shared/api.ts';
 
 export const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -16,12 +23,7 @@ export const digestPattern = /^[0-9a-f]{64}$/;
 const invitePattern = /^[\w-]{43}$/;
 
 export function textField(input: unknown, label: string, max = 200) {
-  if (
-    typeof input !== 'string' ||
-    !input.trim() ||
-    input.length > max ||
-    /[\x00-\x1f\x7f]/.test(input)
-  ) {
+  if (typeof input !== 'string' || !input.trim() || input.length > max || /[\x00-\x1f\x7f]/.test(input)) {
     throw new HttpError(400, 'Enter a valid ' + label + '.');
   }
   return input.trim();
@@ -30,6 +32,23 @@ export function textField(input: unknown, label: string, max = 200) {
 export function weddingId(value: string) {
   if (!idPattern.test(value)) throw new HttpError(404, 'This wedding is unavailable.');
   return value;
+}
+
+function readFunctionNames(input: unknown): FunctionName[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input)) throw new HttpError(400, 'Provide a list of wedding functions.');
+  try {
+    const functionNames = input.map((item) => parseFunctionName(item?.id, item?.name));
+    const all = albumFunctions({ functionNames });
+    if (
+      new Set(functionNames.map(({ id }) => id)).size !== functionNames.length ||
+      new Set(all.map(({ name }) => name.toLowerCase())).size !== all.length
+    )
+      throw new Error('Use a different name for each wedding function.');
+    return functionNames;
+  } catch (error) {
+    throw new HttpError(400, (error as Error).message);
+  }
 }
 
 export function appFactory(store: Store, config: AppConfig) {
@@ -127,21 +146,24 @@ export function appFactory(store: Store, config: AppConfig) {
     const existing = store.album(id);
     if (existing && existing.owner !== member.id)
       throw new HttpError(404, 'This wedding is unavailable.');
+    if (existing) return res.json(store.summary(existing));
+    const functionNames = readFunctionNames(req.body?.functionNames);
     const goals = makeGoals();
     if (req.body?.goals) {
       for (const list of Object.keys(goals) as (keyof typeof goals)[]) {
         const value = req.body.goals[list];
         if (value && Number.isInteger(value.target) && value.target > 0 && value.target <= 100_000)
           goals[list].target = value.target;
-        for (const event of functions) {
+        for (const { id: event } of albumFunctions({ functionNames })) {
           const target = value?.events?.[event];
           if (Number.isInteger(target) && target > 0 && target <= 100_000)
             goals[list].events[event] = target;
         }
       }
     }
-    if (existing) return res.json(store.summary(existing));
-    return res.json(store.summary(store.makeAlbum(id, member.id, title, config.photoLimit, goals)));
+    return res.json(
+      store.summary(store.makeAlbum(id, member.id, title, config.photoLimit, goals, functionNames)),
+    );
   });
 
   app.post('/api/invite/:code', (req, res) => {
@@ -255,7 +277,9 @@ export function appFactory(store: Store, config: AppConfig) {
         !info ||
         info.id !== photoId ||
         !digestPattern.test(info.digest) ||
-        !functions.includes(info.event)
+        !albumFunctions({ functionNames: JSON.parse(album.function_names) }).some(
+          ({ id }) => id === info.event,
+        )
       ) {
         throw new HttpError(400, 'The preview metadata is incomplete.');
       }

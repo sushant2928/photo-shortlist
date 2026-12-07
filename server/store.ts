@@ -6,6 +6,7 @@ import {
   makeGoals,
   type Album,
   type AlbumList,
+  type FunctionName,
   type Member,
   type Photo,
   type Vote,
@@ -19,6 +20,7 @@ export type AlbumRow = {
   paid_at: string | null;
   expires_at: string | null;
   goals: string;
+  function_names: string;
   revision: number;
   partner_id: string | null;
   face_consent: number;
@@ -51,7 +53,8 @@ CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQ
 CREATE TABLE IF NOT EXISTS albums(
  id TEXT PRIMARY KEY,title TEXT NOT NULL,owner TEXT NOT NULL REFERENCES accounts(id),paid_at TEXT,expires_at TEXT,
  goals TEXT NOT NULL,revision INTEGER NOT NULL DEFAULT 1,partner_id TEXT,face_consent INTEGER NOT NULL DEFAULT 0,face_epoch INTEGER NOT NULL DEFAULT 0,
- exported INTEGER NOT NULL DEFAULT 0,collaborated INTEGER NOT NULL DEFAULT 0,photo_limit INTEGER NOT NULL,cleanup_at TEXT);
+ exported INTEGER NOT NULL DEFAULT 0,collaborated INTEGER NOT NULL DEFAULT 0,photo_limit INTEGER NOT NULL,cleanup_at TEXT,
+ function_names TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS owner_albums ON albums(owner);
 CREATE TABLE IF NOT EXISTS guests(id TEXT PRIMARY KEY,album_id TEXT NOT NULL REFERENCES albums(id) ON DELETE CASCADE,name TEXT NOT NULL,side TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,actor TEXT NOT NULL,kind TEXT NOT NULL,album_id TEXT REFERENCES albums(id) ON DELETE CASCADE,expires TEXT NOT NULL);
@@ -99,6 +102,14 @@ export class Store {
     mkdirSync(this.media, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(resolve(dir, 'albums.sqlite'));
     this.db.exec(migration);
+    this.tx(() => {
+      if (
+        !this.all<{ name: string }>('PRAGMA table_info(albums)').some(
+          (column) => column.name === 'function_names',
+        )
+      )
+        this.db.exec("ALTER TABLE albums ADD COLUMN function_names TEXT NOT NULL DEFAULT '[]'");
+    });
   }
 
   get<T>(sql: string, ...args: SQLInputValue[]) {
@@ -129,14 +140,22 @@ export class Store {
     return this.get<AlbumRow>('SELECT * FROM albums WHERE id=?', id);
   }
 
-  makeAlbum(id: string, owner: string, title: string, limit: number, goals = makeGoals()) {
+  makeAlbum(
+    id: string,
+    owner: string,
+    title: string,
+    limit: number,
+    goals = makeGoals(),
+    functionNames: FunctionName[] = [],
+  ) {
     const result = this.run(
-      'INSERT OR IGNORE INTO albums(id,owner,title,photo_limit,goals) VALUES(?,?,?,?,?)',
+      'INSERT OR IGNORE INTO albums(id,owner,title,photo_limit,goals,function_names) VALUES(?,?,?,?,?,?)',
       id,
       owner,
       title,
       limit,
       JSON.stringify(goals),
+      JSON.stringify(functionNames),
     );
     if (result.changes) this.metric('shared_started');
     return this.album(id)!;
@@ -229,6 +248,7 @@ export class Store {
       },
       votes: ownAndSharedVotes,
       goals: JSON.parse(album.goals),
+      functionNames: JSON.parse(album.function_names),
       members: [
         { id: album.owner, name: ownerName, side: null, role: 'organiser' },
         ...guests.map((g) => ({ ...g, role: 'guest' as const })),

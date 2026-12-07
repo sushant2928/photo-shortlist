@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { type Api, type Session } from '../../shared/api.ts';
 import {
-  functions,
+  albumFunctions,
   goalStatus,
   lists,
   parseGoal,
@@ -167,6 +167,7 @@ export function Review({ api, id, session }: { api: Api; id: string; session: Se
         {error || 'Loading photo previews…'}
       </p>
     );
+  const functions = albumFunctions(album);
   const status = goalStatus(picks.length, album.goals[list].target);
   const eventCount = event
     ? album.photos.filter((p) => p.event === event && pickSet.has(p.id)).length
@@ -181,7 +182,7 @@ export function Review({ api, id, session }: { api: Api; id: string; session: Se
     const fields = new FormData(event.currentTarget);
     await act(async () => {
       const goal: Goal = { target: parseGoal(String(fields.get('goal'))), events: {} };
-      for (const functionName of functions) {
+      for (const { id: functionName } of functions) {
         const value = String(fields.get(functionName) || '').trim();
         if (value) goal.events[functionName] = parseGoal(value);
       }
@@ -239,7 +240,7 @@ export function Review({ api, id, session }: { api: Api; id: string; session: Se
               {eventCount} / {subTarget}
             </strong>
             <span>
-              {event} · {sub.text}
+              {functions.find((item) => item.id === event)?.name ?? event} · {sub.text}
             </span>
           </div>
         )}
@@ -265,23 +266,17 @@ export function Review({ api, id, session }: { api: Api; id: string; session: Se
           <div className="goal-fields">
             <label>
               Album goal
-              <input
-                name="goal"
-                type="number"
-                min={1}
-                defaultValue={album.goals[list].target}
-                required
-              />
+              <input name="goal" type="number" min={1} defaultValue={album.goals[list].target} required />
             </label>
-            {functions.map((x) => (
-              <label key={x}>
-                {x}
+            {functions.map(({ id, name }) => (
+              <label key={id}>
+                {name}
                 <input
-                  name={x}
+                  name={id}
                   type="number"
                   min={1}
                   placeholder="Optional"
-                  defaultValue={album.goals[list].events[x]}
+                  defaultValue={album.goals[list].events[id]}
                 />
               </label>
             ))}
@@ -382,8 +377,10 @@ export function Review({ api, id, session }: { api: Api; id: string; session: Se
             }}
           >
             <option value="">All functions</option>
-            {functions.map((x) => (
-              <option key={x}>{x}</option>
+            {functions.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
             ))}
           </select>
         </label>
@@ -419,9 +416,7 @@ export function Review({ api, id, session }: { api: Api; id: string; session: Se
           {album.faceConsent ? (
             <p className="muted">
               {album.faceProgress?.scanned ?? 0} of {album.faceProgress?.total ?? 0} previews grouped
-              {album.faceProgress?.failed
-                ? ' · ' + album.faceProgress.failed + ' could not be read'
-                : ''}
+              {album.faceProgress?.failed ? ' · ' + album.faceProgress.failed + ' could not be read' : ''}
             </p>
           ) : (
             <p>
@@ -635,8 +630,10 @@ export function Review({ api, id, session }: { api: Api; id: string; session: Se
                     void act(() => api.event(id, selected.photo.id, e.target.value as WeddingFunction))
                   }
                 >
-                  {functions.map((x) => (
-                    <option key={x}>{x}</option>
+                  {functions.map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
                   ))}
                 </select>
               )}

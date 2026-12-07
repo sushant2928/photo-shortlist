@@ -45,7 +45,7 @@ export class MobileCloud {
 
   async openDraft(album: Album) {
     if (!endpoint || !this.account) throw new Error('Sign in to set up shared access.');
-    return this.api.create(album.id, album.title, album.goals);
+    return this.api.create(album.id, album.title, album.goals, album.functionNames);
   }
 
   async refresh(id: string, status?: (value: string) => void) {

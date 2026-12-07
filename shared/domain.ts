@@ -4,7 +4,8 @@ export const sides = ['Bride’s Side', 'Groom’s Side'] as const;
 export const choices = ['yes', 'maybe', 'skip'] as const;
 export const localActor = 'this-phone';
 
-export type WeddingFunction = (typeof functions)[number];
+export type WeddingFunction = (typeof functions)[number] | `custom-${string}`;
+export type FunctionName = { id: WeddingFunction; name: string };
 export type AlbumList = (typeof lists)[number];
 export type Side = (typeof sides)[number];
 export type Choice = (typeof choices)[number];
@@ -52,6 +53,7 @@ export type Album = {
   partnerId: string | null;
   faceConsent: boolean;
   faceProgress?: { scanned: number; total: number; failed?: number };
+  functionNames?: FunctionName[];
   photos: Photo[];
   members: Member[];
   people: Person[];
@@ -67,6 +69,37 @@ export function makeGoals(target = 150): Album['goals'] {
     'Bride’s Parents': { target, events: {} },
     'Groom’s Parents': { target, events: {} },
   };
+}
+
+export function albumFunctions(album: Pick<Album, 'functionNames'>): FunctionName[] {
+  const names = new Map<WeddingFunction, string>(functions.map((name) => [name, name]));
+  for (const { id, name } of album.functionNames ?? []) names.set(id, name);
+  return Array.from(names, ([id, name]) => ({ id, name }));
+}
+
+export function parseFunctionName(id: unknown, input: unknown): FunctionName {
+  if (
+    typeof id !== 'string' ||
+    (!(functions as readonly string[]).includes(id) &&
+      !/^custom-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))
+  )
+    throw new Error('Choose a wedding function.');
+  if (typeof input !== 'string' || /[\x00-\x1f\x7f]/.test(input))
+    throw new Error('Enter a function name.');
+  const name = input.trim().normalize();
+  if (!name || name.length > 60) throw new Error('Enter a function name of up to 60 characters.');
+  return { id: id as WeddingFunction, name };
+}
+
+export function withFunctionName(album: Pick<Album, 'functionNames'>, key: unknown, input: unknown) {
+  const { id, name } = parseFunctionName(key, input);
+  if (
+    albumFunctions(album).some((item) => item.id !== id && item.name.toLowerCase() === name.toLowerCase())
+  )
+    throw new Error('That function name is already used.');
+  const names = new Map((album.functionNames ?? []).map((item) => [item.id, item.name]));
+  names.set(id, name);
+  return Array.from(names, ([id, name]) => ({ id, name }));
 }
 
 export function goalStatus(count: number, target: number) {

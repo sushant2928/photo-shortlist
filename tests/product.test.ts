@@ -10,6 +10,8 @@ import sharp from 'sharp';
 import { unzipSync } from 'fflate';
 import { Api, ApiError, type UploadMeta } from '../shared/api.ts';
 import {
+  albumFunctions,
+  makeGoals,
   goalStatus,
   lists,
   localActor,
@@ -97,12 +99,20 @@ test('Phone SQLite retains reviews, goals, exact-copy deduplication and locked p
   await phone.store.setDecision(id, bride, photo.id, localActor, 'maybe');
   await phone.store.approve(id, main, [photo.id]);
   await phone.store.setDecision(id, main, photo.id, localActor, 'skip');
-  await phone.store.goal(id, main, { target: 4, events: { Wedding: 1 } });
+  const engagement = `custom-${randomUUID()}` as const;
+  await phone.store.saveFunctionName(id, engagement, 'Engagement');
+  await phone.store.function(id, photo.id, engagement);
+  await phone.store.goal(id, main, { target: 4, events: { [engagement]: 1 } });
+  await phone.store.saveFunctionName(id, engagement, 'Ring ceremony');
+  await assert.rejects(phone.store.saveFunctionName(id, engagement, ' wedding '), /already used/);
   phone.close();
   phone = sqlite(database);
   await phone.store.init();
   let album = (await phone.store.album(id))!;
   assert.equal(album.goals[main].target, 4);
+  assert.equal(album.goals[main].events[engagement], 1);
+  assert.equal(album.photos[0].event, engagement);
+  assert.equal(albumFunctions(album).find((item) => item.id === engagement)?.name, 'Ring ceremony');
   assert.equal(shortlist(album, main).length, 0);
   assert.equal(photoView(album, bride, localActor, 'Maybe').length, 1);
   assert.deepEqual(album.finals[main]?.photoIds, [photo.id]);
@@ -169,7 +179,10 @@ test('Shared preview access, PIN, dedup, family picks, locks and expiry work thr
   );
   const owner = new Api(base, () => auth.token!);
   const id = randomUUID();
-  await owner.create(id, 'Wedding');
+  const gathering = `custom-${randomUUID()}` as const;
+  const goals = makeGoals();
+  goals[main].events[gathering] = 12;
+  await owner.create(id, 'Wedding', goals, [{ id: gathering, name: 'Family dinner' }]);
   const photoA = randomUUID(),
     photoB = randomUUID();
   const first: UploadMeta = {
@@ -186,7 +199,7 @@ test('Shared preview access, PIN, dedup, family picks, locks and expiry work thr
     filename: 'IMG_0001.jpg',
     relativePath: 'Reception/IMG_0001.jpg',
     source: 'Camera B',
-    event: 'Reception',
+    event: gathering,
   };
   const preview = await sharp({
     create: { width: 320, height: 240, channels: 3, background: '#bc9288' },
@@ -209,6 +222,13 @@ test('Shared preview access, PIN, dedup, family picks, locks and expiry work thr
   assert.deepEqual(await owner.upload(id, duplicate, preview), { id: photoA, duplicate: true });
   await owner.upload(id, second, preview);
   assert.equal((await owner.album(id))?.photos.length, 2);
+  await owner.functionName(id, gathering, 'Welcome dinner');
+  const named = (await owner.album(id))!;
+  assert.equal(named.photos.find((photo) => photo.id === photoB)?.event, gathering);
+  assert.equal(named.goals[main].events[gathering], 12);
+  assert.equal(albumFunctions(named).find((item) => item.id === gathering)?.name, 'Welcome dinner');
+  await owner.event(id, photoA, gathering);
+  assert.equal((await owner.album(id))?.photos.find((photo) => photo.id === photoA)?.event, gathering);
   await assert.rejects(anonymous.album(id), (e: ApiError) => e.status === 404);
   const previewUrl = owner.url('/api/albums/' + id + '/previews/' + photoA);
   assert.equal((await fetch(previewUrl)).status, 404);
@@ -235,6 +255,10 @@ test('Shared preview access, PIN, dedup, family picks, locks and expiry work thr
     });
   assert.equal((await fetch(previewUrl, { headers: { Cookie: cookie } })).status, 200);
   assert.equal((await guestCall('/consent', { enabled: true })).status, 401);
+  assert.equal(
+    (await guestCall('/function-name', { functionId: gathering, name: 'Guests only' })).status,
+    401,
+  );
   const privateGuest = (await (await guestCall('')).json()) as Album;
   assert.equal(privateGuest.photos[0].relativePath, '');
   assert.equal(privateGuest.photos[0].digest, '');

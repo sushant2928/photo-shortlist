@@ -6,12 +6,14 @@ import { idPattern, textField, weddingId } from './app.ts';
 import { HttpError } from './payments.ts';
 import { now, randomToken, type AlbumRow, type Store } from './store.ts';
 import {
+  albumFunctions,
   choices,
-  functions,
   lists,
+  withFunctionName,
   type Album,
   type AlbumList,
   type Goal,
+  type FunctionName,
   type VoteEdit,
   type WeddingFunction,
 } from '../shared/domain.ts';
@@ -177,7 +179,8 @@ export function albumRoutes(
     if (!goal || !Number.isInteger(goal.target) || goal.target < 1 || goal.target > 100_000)
       throw new HttpError(400, 'Enter a positive album goal.');
     const events: Goal['events'] = {};
-    for (const event of functions) {
+    const names = albumFunctions({ functionNames: JSON.parse(row.function_names) });
+    for (const { id: event } of names) {
       const target = goal.events?.[event];
       if (target === undefined) continue;
       if (!Number.isInteger(target) || target < 1 || target > 100_000)
@@ -195,12 +198,27 @@ export function albumRoutes(
     const row = ownerAccess(req, true);
     const photo = requirePhoto(row.id, req.body?.photoId);
     const event = req.body?.event as WeddingFunction;
-    if (!functions.includes(event)) throw new HttpError(400, 'Choose a wedding function.');
+    if (!albumFunctions({ functionNames: JSON.parse(row.function_names) }).some(({ id }) => id === event))
+      throw new HttpError(400, 'Choose a wedding function.');
     store.run(
       'UPDATE photos SET payload=? WHERE id=?',
       JSON.stringify({ ...JSON.parse(photo.payload), event }),
       photo.id,
     );
+    store.changed(row.id);
+    res.json({});
+  });
+
+  app.put('/api/albums/:id/function-name', (req, res) => {
+    const row = ownerAccess(req, true);
+    const current = { functionNames: JSON.parse(row.function_names) };
+    let functionNames: FunctionName[];
+    try {
+      functionNames = withFunctionName(current, req.body?.functionId, req.body?.name);
+    } catch (error) {
+      throw new HttpError(400, (error as Error).message);
+    }
+    store.run('UPDATE albums SET function_names=? WHERE id=?', JSON.stringify(functionNames), row.id);
     store.changed(row.id);
     res.json({});
   });

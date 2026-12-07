@@ -58,3 +58,9 @@ For local web UI development, run `npm run web` while the API server is running.
 - **Photographer kit.** The ZIP includes the approved CSV and JSON, Lightroom Classic filename text, and launchers for Mac and Windows. The shared server keeps previews. Use the original folders or a locally downloaded Drive copy with the kit to retrieve the full-resolution files.
 
 The pilot defaults to 3,000 unique photos and six months. Local albums stay free, work without account setup and retain picks on the phone. The native and web builds are separate entry points in this project.
+
+## Practice album photos
+
+- Mehendi and marigolds by Rejaul Karim. [Unsplash](https://unsplash.com/photos/brides-hands-adorned-with-henna-and-marigold-flowers-g8OXeDkkuz0)
+- Wedding ceremony by Sabesh Photography LTD. [Unsplash](https://unsplash.com/photos/bride-and-groom-in-traditional-wedding-B1BuSxY9Zjk)
+- Reception table by Adam Bounou. [Unsplash](https://unsplash.com/photos/wedding-table-with-flowers-and-candles-LRjV-QSetcE)

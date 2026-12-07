@@ -13,48 +13,57 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { goalStatus } from '../../shared/domain.ts';
 
 export const colors = {
-  paper: '#fff9f5',
-  surface: '#fffdfb',
-  ink: '#2f232c',
-  muted: '#685b63',
-  accent: '#873d50',
-  line: '#e9dcd9',
-  rose: '#f8e7e8',
-  red: '#a1273e',
-  green: '#2f6555',
-  mint: '#eaf2ec',
-  amber: '#7b5325',
+  paper: '#FAF7F2',
+  surface: '#FFFDF9',
+  ink: '#2D202A',
+  muted: '#6A5C65',
+  accent: '#713B56',
+  line: '#E5DAD9',
+  rose: '#F2E6EC',
+  red: '#A3253C',
+  redWash: '#FBE6E7',
+  green: '#236148',
+  mint: '#E2EFE7',
+  amber: '#7B4D16',
+  gold: '#FAEDCF',
+  photo: '#271F26',
 };
 export const serif = Platform.select({ ios: 'Georgia', android: 'serif', default: 'Georgia' });
 export const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.paper },
-  scroll: { paddingHorizontal: 18, paddingTop: 9, paddingBottom: 24, gap: 15 },
+  scroll: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 24, gap: 14 },
   brand: { fontFamily: serif, color: colors.accent, fontSize: 19 },
-  h1: { color: colors.ink, fontFamily: serif, fontSize: 40, lineHeight: 47 },
-  h2: { color: colors.ink, fontFamily: serif, fontSize: 25, lineHeight: 30 },
+  h1: { color: colors.ink, fontFamily: serif, fontSize: 38, lineHeight: 44 },
+  h2: { color: colors.ink, fontFamily: serif, fontSize: 26, lineHeight: 32 },
   title: { fontSize: 16, color: colors.ink, fontWeight: '700' },
   body: { fontSize: 15, lineHeight: 22, color: colors.muted },
   meta: { fontSize: 13, color: colors.muted, lineHeight: 19 },
-  error: { color: colors.red, backgroundColor: '#fff0ef', padding: 10, borderRadius: 8, fontSize: 14 },
+  error: {
+    color: colors.red,
+    backgroundColor: colors.redWash,
+    padding: 12,
+    borderRadius: 12,
+    fontSize: 14,
+  },
   row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
   panel: {
     borderColor: colors.line,
     borderWidth: 1,
     backgroundColor: colors.surface,
-    borderRadius: 14,
-    padding: 14,
-    gap: 10,
+    borderRadius: 18,
+    padding: 16,
+    gap: 12,
   },
   input: {
     backgroundColor: '#fff',
     color: colors.ink,
-    borderColor: '#dacbce',
+    borderColor: colors.line,
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 9,
     minHeight: 46,
-    borderRadius: 8,
+    borderRadius: 12,
   },
   label: { color: colors.ink, fontSize: 13, fontWeight: '600', marginBottom: 4 },
   empty: {
@@ -76,12 +85,14 @@ export function Page({ children }: { children: ReactNode }) {
 
 export function Button({
   label,
+  accessibilityLabel,
   onPress,
   appearance = 'outline',
   disabled = false,
   selected = false,
 }: {
   label: string;
+  accessibilityLabel?: string;
   onPress: () => void;
   appearance?: 'outline' | 'primary' | 'quiet' | 'yes' | 'maybe' | 'skip';
   disabled?: boolean;
@@ -93,9 +104,9 @@ export function Button({
       : appearance === 'yes'
         ? colors.mint
         : appearance === 'maybe'
-          ? '#fbefde'
+          ? colors.gold
           : appearance === 'skip'
-            ? '#f0eaed'
+            ? colors.redWash
             : selected
               ? colors.rose
               : colors.surface;
@@ -106,21 +117,24 @@ export function Button({
         ? colors.green
         : appearance === 'maybe'
           ? colors.amber
-          : colors.accent;
+          : appearance === 'skip'
+            ? colors.red
+            : colors.accent;
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled, selected }}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => ({
-        minHeight: 42,
+        minHeight: 46,
         alignItems: 'center',
         justifyContent: 'center',
         paddingHorizontal: appearance === 'quiet' ? 7 : 12,
         paddingVertical: 7,
         opacity: disabled ? 0.45 : pressed ? 0.73 : 1,
-        borderRadius: 8,
+        borderRadius: 12,
         borderWidth: 1,
         borderColor:
           selected || appearance === 'primary'
@@ -152,19 +166,66 @@ export function Field({ label, ...props }: TextInputProps & { label: string }) {
 
 export function GoalCard({ count, goal, name }: { count: number; goal: number; name?: string }) {
   const status = goalStatus(count, goal);
+  const tone = status.over ? colors.red : colors.accent;
   return (
     <View
       style={[
         styles.panel,
-        { flex: 1, paddingVertical: 9, gap: 2 },
-        status.over && { backgroundColor: '#fff0ef' },
+        {
+          flex: 1,
+          paddingVertical: 11,
+          gap: 7,
+          backgroundColor: status.over ? colors.redWash : colors.rose,
+        },
       ]}
     >
-      {name && <Text style={styles.meta}>{name}</Text>}
-      <Text style={{ color: status.over ? colors.red : colors.ink, fontSize: 24, fontWeight: '700' }}>
-        {count} / {goal}
-      </Text>
-      <Text style={[styles.meta, status.over && { color: colors.red }]}>{status.text}</Text>
+      {!!name && <Text style={styles.meta}>{name}</Text>}
+      <View style={styles.between}>
+        <Text
+          style={{
+            color: status.over ? colors.red : colors.ink,
+            fontSize: 28,
+            fontWeight: '700',
+            flexShrink: 1,
+          }}
+        >
+          {count} <Text style={{ fontSize: 15, fontWeight: '600' }}>of {goal} kept</Text>
+        </Text>
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[styles.meta, status.over && { color: colors.red }]}
+        >
+          {status.text}
+        </Text>
+      </View>
+      <ProgressBar value={count} total={goal} color={tone} />
+    </View>
+  );
+}
+
+export function ProgressBar({
+  value,
+  total,
+  color = colors.accent,
+}: {
+  value: number;
+  total: number;
+  color?: string;
+}) {
+  const bounded = Math.min(value, total);
+  return (
+    <View
+      accessibilityRole="progressbar"
+      accessibilityValue={{ min: 0, max: total, now: bounded, text: `${value} of ${total}` }}
+      style={{ height: 5, backgroundColor: colors.line, borderRadius: 8, overflow: 'hidden' }}
+    >
+      <View
+        style={{
+          height: '100%',
+          width: `${total > 0 ? (bounded / total) * 100 : 0}%`,
+          backgroundColor: color,
+        }}
+      />
     </View>
   );
 }

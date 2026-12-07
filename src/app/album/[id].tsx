@@ -10,13 +10,16 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { GalleryPhoto, GalleryTabs } from '../../mobile/AlbumGallery.tsx';
+import { FunctionSettings } from '../../mobile/FunctionSettings.tsx';
 import { SwipePhoto } from '../../mobile/SwipePhoto.tsx';
 import { Image } from 'expo-image';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import {
-  functions,
+  albumFunctions,
   lists,
   localActor,
   parseGoal,
@@ -28,6 +31,7 @@ import {
   type Choice,
   type Decision,
   type Goal,
+  type FunctionName,
   type Person,
   type ViewFilter,
   type WeddingFunction,
@@ -41,15 +45,38 @@ import {
   purgeImages,
 } from '../../mobile/files.ts';
 import { problemText, useAlbum, useApp } from '../../mobile/state.tsx';
-import { Banner, Button, colors, Field, GoalCard, Loading, Page, styles } from '../../mobile/ui.tsx';
+import {
+  Banner,
+  Button,
+  colors,
+  Field,
+  GoalCard,
+  Loading,
+  Page,
+  ProgressBar,
+  styles,
+} from '../../mobile/ui.tsx';
 
 type Card = ReturnType<typeof photoView>[number];
-const filters = ['All photos', 'Unreviewed', 'Shortlisted', 'Maybe'] as ViewFilter[];
+const filters: ViewFilter[] = ['All photos', 'Unreviewed', 'Shortlisted', 'Maybe'];
+
+function nextReviewCard(cards: Card[], index: number) {
+  if (index < 0) return undefined;
+  const remaining = cards.slice(index + 1);
+  return (
+    remaining.find((card) => card.mine === null) ??
+    cards.slice(0, index).find((card) => card.mine === null) ??
+    (cards[index].mine ? remaining[0] : undefined)
+  );
+}
 export default function AlbumScreen() {
   const params = useLocalSearchParams<{ id: string }>();
   const id = params.id || '';
   const { album, error: readError } = useAlbum(id);
   const { store, cloud, online } = useApp();
+  const { width } = useWindowDimensions();
+  const columns = width >= 680 ? 4 : 3;
+  const tileWidth = Math.floor((width - 32 - (columns - 1) * 5) / columns);
   const [list, setList] = useState<AlbumList>(lists[0]);
   const [filter, setFilter] = useState<ViewFilter>('All photos');
   const [event, setEvent] = useState<WeddingFunction | ''>('');
@@ -57,6 +84,8 @@ export default function AlbumScreen() {
   const [active, setActive] = useState('');
   const [resume, setResume] = useState('');
   const [advanced, setAdvanced] = useState(false);
+  const [functionSettings, setFunctionSettings] = useState(false);
+  const [functionFilter, setFunctionFilter] = useState(false);
   const saving = useRef(false);
   const [editing, setEditing] = useState(false);
   const [people, setPeople] = useState(false);
@@ -74,14 +103,27 @@ export default function AlbumScreen() {
   const actor = album?.ownerId ?? localActor;
   const picks = useMemo(() => (album ? shortlist(album, list) : []), [album, list]);
   const picked = useMemo(() => new Set(picks), [picks]);
-  const cards = useMemo(() => {
-    if (!album) return [];
-    const fromPerson = person ? new Set(album.people.find((p) => p.id === person)?.photoIds ?? []) : null;
-    return photoView(album, list, actor, filter).filter(
+  const allCards = useMemo(
+    () => (album ? photoView(album, list, actor, 'All photos') : []),
+    [album, list, actor],
+  );
+  const group = useMemo(() => {
+    const fromPerson = person
+      ? new Set(album?.people.find((item) => item.id === person)?.photoIds ?? [])
+      : null;
+    return allCards.filter(
       ({ photo }) => (!event || photo.event === event) && (!fromPerson || fromPerson.has(photo.id)),
     );
-  }, [album, list, actor, filter, event, person]);
-  const selected = cards.find((item) => item.photo.id === active);
+  }, [allCards, album?.people, event, person]);
+  const cards = useMemo(() => {
+    if (!album || filter === 'All photos') return group;
+    const matching = new Set(photoView(album, list, actor, filter).map(({ photo }) => photo.id));
+    return group.filter(({ photo }) => matching.has(photo.id));
+  }, [album, list, actor, filter, group]);
+  const visibleSelection = cards.find((item) => item.photo.id === active);
+  const selected = visibleSelection ?? allCards.find((item) => item.photo.id === active);
+  const viewerCards = visibleSelection ? cards : allCards;
+  const viewerIndex = selected ? viewerCards.indexOf(selected) : -1;
   const matchedPerson = album?.people.find((p) => p.id === person);
 
   const sync = useCallback(() => {
@@ -146,11 +188,7 @@ export default function AlbumScreen() {
   async function select(photo: string, answer: Decision, advance = false) {
     if (saving.current) return;
     saving.current = true;
-    const index = cards.findIndex((c) => c.photo.id === photo);
-    const remaining = [...cards.slice(index + 1), ...cards.slice(0, index)];
-    const next =
-      remaining.find((c) => c.mine === null)?.photo.id ??
-      (cards[index]?.mine ? cards[index + 1]?.photo.id : undefined);
+    const next = advance ? nextReviewCard(viewerCards, viewerIndex)?.photo.id : undefined;
     await run(async () => {
       await store.setDecision(id, list, photo, actor, answer);
       if (advance) {
@@ -196,11 +234,19 @@ export default function AlbumScreen() {
       </Page>
     );
   const current = album;
+  const functions = albumFunctions(current);
+  const functionsWithPhotos = new Set(current.photos.map((photo) => photo.event));
+  const currentFunction = functions.find((item) => item.id === event);
+  const reviewStart =
+    cards.find((card) => card.photo.id === resume && card.mine === null) ??
+    cards.find((card) => card.mine === null) ??
+    cards[0];
   const subGoal = event ? current.goals[list].events[event] : undefined;
   const inFunction = event
     ? current.photos.filter((p) => p.event === event && picked.has(p.id)).length
     : 0;
   const final = current.finals[list];
+  const approvalPhotos = approval ? new Map(current.photos.map((photo) => [photo.id, photo])) : null;
 
   async function saveGoal(goal: Goal) {
     if (shared) {
@@ -269,58 +315,88 @@ export default function AlbumScreen() {
     );
   }
 
+  async function saveFunctionName(functionId: WeddingFunction, name: string) {
+    if (shared) {
+      if (!online) throw new Error('Reconnect to change wedding functions.');
+      await cloud.api.functionName(id, functionId, name);
+      await cloud.update(id);
+    } else await store.saveFunctionName(id, functionId, name);
+  }
+
+  async function undoPick(reopen = false) {
+    if (saving.current) return;
+    await run(async () => {
+      const photo = await store.undo(id, list, actor);
+      if (photo) {
+        setResume(photo);
+        if (reopen) open(photo);
+        sync();
+      } else setStatus('No picks to undo.');
+    });
+  }
+
+  const addPhotos = (
+    <Button
+      label={importing ? 'Adding photos…' : '+ Add photos'}
+      appearance={current.photos.length ? 'outline' : 'primary'}
+      disabled={importing}
+      onPress={() => void importingPhotos()}
+    />
+  );
   const listHeader = (
     <View style={mobile.header}>
       <View style={styles.between}>
-        <Text style={styles.h2}>{current.photos.length ? 'Your photos' : 'Add your first photos'}</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.h2}>{current.photos.length ? 'Your photos' : 'Add your first photos'}</Text>
+        </View>
         <Button
           appearance="quiet"
-          label={advanced ? 'Close options' : 'Options'}
+          label={advanced ? 'Done' : 'Options'}
+          accessibilityLabel={advanced ? 'Close album options' : 'Album options'}
           onPress={() => setAdvanced(!advanced)}
         />
       </View>
-      {!current.photos.length && (
-        <Text style={styles.body}>
-          {shared
-            ? 'Import photos from the browser companion.'
-            : 'Choose wedding photos from your gallery. You can add more any time.'}
-        </Text>
-      )}
-      {current.photos.length > 0 && (
+      {current.photos.length ? (
         <>
           <GoalCard
             count={picks.length}
             goal={current.goals[list].target}
-            name={list === lists[0] ? 'Shortlisted' : list}
+            name={list === lists[0] ? undefined : list}
           />
-          {cards.length > 0 && (
-            <Button
-              appearance="primary"
-              label={cards.some((c) => c.mine === null) ? 'Start swiping' : 'Review photos'}
-              onPress={() =>
-                open(
-                  (
-                    cards.find((c) => c.photo.id === resume && c.mine === null) ??
-                    cards.find((c) => c.mine === null) ??
-                    cards[0]
-                  ).photo.id,
-                )
-              }
-            />
-          )}
+          <View style={styles.row}>
+            {reviewStart && (
+              <View style={{ flex: 1 }}>
+                <Button
+                  appearance="primary"
+                  label={reviewStart.mine === null ? 'Start swiping' : 'Review photos'}
+                  onPress={() => open(reviewStart.photo.id)}
+                />
+              </View>
+            )}
+            {!shared && addPhotos}
+          </View>
         </>
+      ) : (
+        <View style={styles.panel}>
+          <Text style={styles.body}>
+            {shared
+              ? 'Add a folder in the browser companion.'
+              : 'Choose photos from your gallery to start.'}
+          </Text>
+          {!shared && addPhotos}
+        </View>
       )}
       {advanced && (
-        <>
+        <View style={styles.panel}>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.row}
+            contentContainerStyle={mobile.chips}
           >
             {lists.map((value) => (
               <Button
-                label={value}
                 key={value}
+                label={value}
                 selected={list === value}
                 onPress={() => {
                   setList(value);
@@ -329,69 +405,92 @@ export default function AlbumScreen() {
               />
             ))}
           </ScrollView>
-          <View style={styles.between}>
-            {!!subGoal && <GoalCard count={inFunction} goal={subGoal} name={event || undefined} />}
-            <Button appearance="quiet" label="Edit goals" onPress={() => setEditing(true)} />
+          <View style={styles.row}>
+            <Button label="Edit goals" onPress={() => setEditing(true)} />
+            <Button
+              label="Wedding functions"
+              disabled={!!shared && !online}
+              onPress={() => setFunctionSettings(true)}
+            />
+            {current.votes.length > 0 && (
+              <Button label="Undo last pick" onPress={() => void undoPick()} />
+            )}
+            {shared && <Button label="People" selected={!!person} onPress={() => setPeople(true)} />}
+            {!shared && !!endpoint && (
+              <Button
+                label="Choose together"
+                onPress={() => router.push({ pathname: '/account', params: { album: id } })}
+              />
+            )}
           </View>
-        </>
+          {!!current.photos.length && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={mobile.chips}
+            >
+              {(shared ? ([...filters, 'Both partners', ...sides] as ViewFilter[]) : filters).map(
+                (value) => (
+                  <Button
+                    key={value}
+                    label={value}
+                    selected={filter === value}
+                    onPress={() => setFilter(value)}
+                  />
+                ),
+              )}
+            </ScrollView>
+          )}
+          {!!subGoal && <GoalCard count={inFunction} goal={subGoal} name={currentFunction?.name} />}
+          <Button
+            label="Delete album"
+            appearance="quiet"
+            disabled={!!shared && !online}
+            onPress={confirmDelete}
+          />
+        </View>
       )}
-      <View style={styles.row}>
-        {!shared && (
+      {shared && (advanced || !current.photos.length) && (
+        <View style={styles.row}>
           <Button
-            label={importing ? 'Importing…' : 'Add photos'}
-            appearance={current.photos.length ? 'outline' : 'primary'}
-            disabled={importing}
-            onPress={() => void importingPhotos()}
+            label="Open browser companion"
+            onPress={() => void run(() => Linking.openURL(endpoint + '/album/' + id))}
           />
-        )}
-        {advanced && !shared && !!endpoint && (
           <Button
-            label="Choose together"
-            onPress={() => router.push({ pathname: '/account', params: { album: id } })}
+            label={invitation ? 'Share invitation' : 'Invite family'}
+            disabled={!invitation && !online}
+            onPress={() =>
+              void run(async () => {
+                const currentInvite = invitation ?? (await cloud.api.invite(id));
+                setInvitation(currentInvite);
+                await Share.share({
+                  message:
+                    'Choose our wedding photos: ' +
+                    endpoint +
+                    '/invite/' +
+                    currentInvite.code +
+                    '\nAlbum PIN: ' +
+                    currentInvite.pin,
+                });
+              })
+            }
           />
-        )}
-        {shared && (advanced || !current.photos.length) && (
-          <>
-            <Button
-              label="Open laptop companion"
-              onPress={() => void run(() => Linking.openURL(endpoint + '/album/' + id))}
-            />
-            <Button
-              label={invitation ? 'Share invitation' : 'Invite family'}
-              disabled={!invitation && !online}
-              onPress={() =>
-                void run(async () => {
-                  const currentInvite = invitation ?? (await cloud.api.invite(id));
-                  setInvitation(currentInvite);
-                  await Share.share({
-                    message:
-                      'Choose our wedding photos: ' +
-                      endpoint +
-                      '/invite/' +
-                      currentInvite.code +
-                      '\nAlbum PIN: ' +
-                      currentInvite.pin,
-                  });
-                })
-              }
-            />
-            <Button
-              label="Save previews offline"
-              disabled={!online || !current.photos.some((p) => p.preview.startsWith('/api/'))}
-              onPress={() =>
-                void run(async () => {
-                  setStatus('Saving previews…');
-                  try {
-                    await cloud.download(current, (n) => setStatus(n + ' previews saved'));
-                  } finally {
-                    setStatus('');
-                  }
-                })
-              }
-            />
-          </>
-        )}
-      </View>
+          <Button
+            label="Save previews offline"
+            disabled={!online || !current.photos.some((p) => p.preview.startsWith('/api/'))}
+            onPress={() =>
+              void run(async () => {
+                setStatus('Saving previews…');
+                try {
+                  await cloud.download(current, (n) => setStatus(n + ' previews saved'));
+                } finally {
+                  setStatus('');
+                }
+              })
+            }
+          />
+        </View>
+      )}
       {(status || pendingCount > 0) && (
         <Text accessibilityLiveRegion="polite" style={styles.meta}>
           {[status, pendingCount ? pendingCount + ' picks pending sync' : ''].filter(Boolean).join(' · ')}
@@ -402,121 +501,61 @@ export default function AlbumScreen() {
       )}
       <Banner text={error || readError} />
       {final && (
-        <View style={[styles.panel, { backgroundColor: colors.mint }]}>
-          <Text style={styles.title}>Approved version {final.revision}</Text>
-          <Text style={styles.meta}>{final.photoIds.length} photos ready for handoff</Text>
+        <View style={[styles.panel, styles.between, { backgroundColor: colors.mint }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.title}>Photographer kit</Text>
+            <Text style={styles.meta}>{final.photoIds.length} approved photos</Text>
+          </View>
           <Button
-            label={exporting ? 'Preparing…' : 'Share photographer kit'}
+            label={exporting ? 'Preparing…' : 'Share kit'}
             disabled={exporting}
             onPress={exportApproved}
           />
         </View>
       )}
-      <View style={styles.row}>
-        {!!picks.length && (
-          <Button
-            label="Finish shortlist"
-            appearance="primary"
-            disabled={!picks.length || (shared && !online)}
-            onPress={() => {
-              setApproval({ ids: picks, candidates: picks });
-            }}
-          />
-        )}
-        {(picks.length > 0 || current.votes.length > 0) && (
-          <Button
-            label="Undo last pick"
-            onPress={() =>
-              void run(async () => {
-                const photo = await store.undo(id, list, actor);
-                if (photo) {
-                  setResume(photo);
-                  sync();
-                } else setStatus('No picks to undo.');
-              })
-            }
-          />
-        )}
-        {shared && advanced && (
-          <Button label="People" selected={!!person} onPress={() => setPeople(true)} />
-        )}
-      </View>
-      {advanced && (
+      {!!current.photos.length && (
         <>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.row}
-          >
-            <Button
-              label="All functions"
-              selected={!event}
-              onPress={() => {
-                setEvent('');
-                setActive('');
-              }}
-            />
-            {functions.map((value) => (
-              <Button
-                label={value}
-                selected={event === value}
-                key={value}
-                onPress={() => {
-                  setEvent(value);
-                  setActive('');
+          <View style={mobile.galleryToolbar}>
+            <View style={{ flex: 1 }}>
+              <GalleryTabs
+                current={filter}
+                counts={{
+                  all: group.length,
+                  kept: group.filter(({ photo }) => picked.has(photo.id)).length,
+                  maybe: group.filter(({ mine }) => mine === 'maybe').length,
                 }}
+                onChange={setFilter}
               />
-            ))}
-          </ScrollView>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.row}
-          >
-            {(shared ? ([...filters, 'Both partners', ...sides] as ViewFilter[]) : filters).map(
-              (value) => (
-                <Button
-                  label={value}
-                  selected={filter === value}
-                  key={value}
-                  onPress={() => {
-                    setFilter(value);
-                    setActive('');
-                  }}
-                />
-              ),
+            </View>
+            {(functionsWithPhotos.size > 1 || !!event) && (
+              <Button
+                label={event ? 'Function ✓' : 'Function'}
+                accessibilityLabel="Filter by function"
+                selected={!!event}
+                onPress={() => setFunctionFilter(true)}
+              />
             )}
-          </ScrollView>
-        </>
-      )}
-      {current.photos.length > 0 && (
-        <View style={styles.row}>
-          <Button
-            label={'All · ' + current.photos.length}
-            selected={filter === 'All photos'}
-            onPress={() => {
-              setFilter('All photos');
-              setPerson(null);
-              setEvent('');
-            }}
-          />
-          <Button
-            label={'Shortlist · ' + picks.length}
-            selected={filter === 'Shortlisted'}
-            onPress={() => {
-              setFilter('Shortlisted');
-              setPerson(null);
-              setEvent('');
-            }}
-          />
-          {!!person && (
-            <Button
-              label={'Clear ' + (matchedPerson?.name || 'person filter')}
-              onPress={() => setPerson(null)}
-            />
+          </View>
+          {(!!person || !!event) && (
+            <View style={styles.row}>
+              {!!person && (
+                <Button
+                  label={`Clear ${matchedPerson?.name ?? 'person filter'}`}
+                  appearance="quiet"
+                  onPress={() => setPerson(null)}
+                />
+              )}
+              {!!event && (
+                <Button
+                  label={`${currentFunction?.name ?? 'Function'} ×`}
+                  accessibilityLabel="Clear function filter"
+                  appearance="quiet"
+                  onPress={() => setEvent('')}
+                />
+              )}
+            </View>
           )}
-          {!!event && <Button label={'Clear ' + event} onPress={() => setEvent('')} />}
-        </View>
+        </>
       )}
     </View>
   );
@@ -525,74 +564,99 @@ export default function AlbumScreen() {
     <Page>
       <Stack.Screen options={{ title: current.title }} />
       <FlatList
+        key={columns}
         data={cards}
         keyExtractor={(item) => item.photo.id}
-        numColumns={2}
+        numColumns={columns}
         style={{ flex: 1 }}
         contentContainerStyle={mobile.grid}
         ListHeaderComponent={listHeader}
         columnWrapperStyle={mobile.columns}
-        initialNumToRender={12}
-        maxToRenderPerBatch={20}
+        initialNumToRender={15}
+        maxToRenderPerBatch={21}
         ListEmptyComponent={
-          current.photos.length ? (
+          current.photos.length > 0 ? (
             <View style={styles.empty}>
-              <Text style={styles.body}>No photos match this view.</Text>
+              <Text style={styles.body}>
+                {filter === 'Shortlisted'
+                  ? 'Kept photos will appear here.'
+                  : filter === 'Maybe'
+                    ? 'Photos marked Maybe will appear here.'
+                    : 'No photos match this view.'}
+              </Text>
             </View>
-          ) : null
-        }
-        ListFooterComponent={
-          advanced ? (
-            <Button
-              label="Delete album"
-              appearance="quiet"
-              disabled={!!shared && !online}
-              onPress={confirmDelete}
-            />
           ) : null
         }
         renderItem={({ item }) => (
-          <View style={[mobile.card, item.mine === 'yes' && { borderColor: colors.accent }]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={'Review ' + item.photo.filename}
-              onPress={() => open(item.photo.id)}
-            >
-              <Image
-                source={cloud.source(item.photo)}
-                contentFit="cover"
-                recyclingKey={item.photo.id}
-                style={mobile.thumbnail}
-              />
-            </Pressable>
-            <View style={[styles.between, { padding: 6 }]}>
-              <Text style={[styles.meta, { flex: 1 }]} numberOfLines={1}>
-                {item.photo.filename}
-              </Text>
-              <Button
-                label={item.mine === 'yes' ? '✓' : 'Pick'}
-                selected={item.mine === 'yes'}
-                onPress={() => void select(item.photo.id, item.mine === 'yes' ? null : 'yes')}
-              />
-            </View>
-            {item.pickers.length > 0 && (
-              <Text style={[styles.meta, { paddingHorizontal: 7, paddingBottom: 6 }]} numberOfLines={2}>
-                {item.pickers.map((p) => p.name).join(', ')}
-              </Text>
-            )}
-          </View>
+          <GalleryPhoto
+            id={item.photo.id}
+            name={item.photo.filename}
+            width={tileWidth}
+            source={cloud.source(item.photo)}
+            decision={item.mine}
+            kept={picked.has(item.photo.id)}
+            open={() => open(item.photo.id)}
+            toggle={() => void select(item.photo.id, item.mine === 'yes' ? null : 'yes')}
+          />
         )}
       />
+      {picks.length > 0 && (
+        <View style={mobile.footer}>
+          <Button
+            label={`Finish shortlist · ${picks.length}`}
+            appearance={filter === 'Shortlisted' ? 'primary' : 'outline'}
+            disabled={!!shared && !online}
+            onPress={() => setApproval({ ids: picks, candidates: picks })}
+          />
+        </View>
+      )}
+      {functionFilter && (
+        <Modal visible animationType="slide" onRequestClose={() => setFunctionFilter(false)}>
+          <SafeAreaView style={styles.screen}>
+            <ScrollView contentContainerStyle={styles.scroll}>
+              <View style={styles.between}>
+                <Text style={styles.h2}>Show photos from</Text>
+                <Button label="Close" appearance="quiet" onPress={() => setFunctionFilter(false)} />
+              </View>
+              {[
+                { id: '' as const, name: 'All functions' },
+                ...functions.filter(({ id }) => functionsWithPhotos.has(id)),
+              ].map((item) => (
+                <Button
+                  key={item.id}
+                  label={item.name}
+                  selected={event === item.id}
+                  onPress={() => {
+                    setEvent(item.id);
+                    setFunctionFilter(false);
+                  }}
+                />
+              ))}
+            </ScrollView>
+          </SafeAreaView>
+        </Modal>
+      )}
+      {functionSettings && (
+        <FunctionSettings
+          names={functions}
+          save={saveFunctionName}
+          close={() => setFunctionSettings(false)}
+        />
+      )}
       {selected && (
         <PhotoViewer
           count={picks.length}
           goal={current.goals[list].target}
           card={selected}
           error={error}
-          position={cards.indexOf(selected) + 1}
-          total={cards.length}
+          position={viewerIndex + 1}
+          total={viewerCards.length}
+          next={nextReviewCard(viewerCards, viewerIndex)}
+          functions={functions}
+          undo={() => void undoPick(true)}
+          canUndo={current.votes.some((vote) => vote.list === list && vote.memberId === actor)}
           close={() => setActive('')}
-          answer={(answer) => void select(selected.photo.id, answer, true)}
+          answer={(answer) => select(selected.photo.id, answer, true)}
           change={(value) => void run(() => changeFunction(selected.photo.id, value))}
           removePerson={
             shared && online && matchedPerson
@@ -608,7 +672,7 @@ export default function AlbumScreen() {
               : undefined
           }
           move={(direction) => {
-            const next = cards[cards.indexOf(selected) + direction];
+            const next = viewerCards[viewerIndex + direction];
             if (next) open(next.photo.id);
           }}
         />
@@ -617,6 +681,7 @@ export default function AlbumScreen() {
         <GoalEditor
           list={list}
           goal={current.goals[list]}
+          functions={functions}
           close={() => setEditing(false)}
           save={saveGoal}
         />
@@ -636,7 +701,7 @@ export default function AlbumScreen() {
       )}
       {approval && (
         <Modal visible onRequestClose={() => setApproval(null)} animationType="slide">
-          <Page>
+          <SafeAreaView style={styles.screen}>
             <View style={[styles.scroll, { flex: 1 }]}>
               <Text style={styles.h2}>Approve {list}</Text>
               <Text style={styles.body}>
@@ -646,29 +711,51 @@ export default function AlbumScreen() {
               <FlatList
                 data={approval.candidates}
                 keyExtractor={(x) => x}
-                renderItem={({ item }) => (
-                  <Pressable
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: approval.ids.includes(item) }}
-                    style={[styles.between, styles.panel]}
-                    onPress={() => {
-                      setApproval(
-                        (prev) =>
-                          prev && {
-                            ...prev,
-                            ids: prev.ids.includes(item)
-                              ? prev.ids.filter((x) => x !== item)
-                              : [...prev.ids, item],
-                          },
-                      );
-                    }}
-                  >
-                    <Text style={styles.body}>
-                      {current.photos.find((p) => p.id === item)?.filename || item}
-                    </Text>
-                    <Text style={styles.title}>{approval.ids.includes(item) ? '✓' : '○'}</Text>
-                  </Pressable>
-                )}
+                renderItem={({ item }) => {
+                  const photo = approvalPhotos?.get(item);
+                  const checked = approval.ids.includes(item);
+                  return (
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityLabel={photo?.filename ?? 'Include photo'}
+                      accessibilityState={{ checked }}
+                      style={[styles.between, styles.panel, mobile.approvalRow]}
+                      onPress={() => {
+                        setApproval(
+                          (prev) =>
+                            prev && {
+                              ...prev,
+                              ids: prev.ids.includes(item)
+                                ? prev.ids.filter((x) => x !== item)
+                                : [...prev.ids, item],
+                            },
+                        );
+                      }}
+                    >
+                      {photo && (
+                        <Image
+                          source={cloud.source(photo)}
+                          contentFit="cover"
+                          style={mobile.approvalPhoto}
+                          accessible={false}
+                        />
+                      )}
+                      <Text numberOfLines={2} style={[styles.body, { flex: 1 }]}>
+                        {photo?.filename ?? 'Photo unavailable'}
+                      </Text>
+                      <View
+                        style={[
+                          mobile.approvalMark,
+                          checked && { backgroundColor: colors.green, borderColor: colors.green },
+                        ]}
+                      >
+                        {!!checked && (
+                          <Text style={{ color: '#FFFFFF', fontSize: 15, fontWeight: '700' }}>✓</Text>
+                        )}
+                      </View>
+                    </Pressable>
+                  );
+                }}
               />
               <Button
                 label="Lock selection"
@@ -686,7 +773,7 @@ export default function AlbumScreen() {
               />
               <Button label="Cancel" onPress={() => setApproval(null)} />
             </View>
-          </Page>
+          </SafeAreaView>
         </Modal>
       )}
     </Page>
@@ -695,85 +782,121 @@ export default function AlbumScreen() {
 
 function PhotoViewer({
   card,
+  next,
   error,
   position,
   total,
   count,
   goal,
+  functions,
   close,
   answer,
   change,
   move,
+  undo,
+  canUndo,
   removePerson,
 }: {
   card: Card;
+  next?: Card;
   count: number;
   goal: number;
   error: string;
   position: number;
   total: number;
+  functions: FunctionName[];
   close: () => void;
-  answer: (answer: Choice) => void;
+  answer: (answer: Choice) => Promise<void>;
   change: (name: WeddingFunction) => void;
   move: (direction: number) => void;
+  undo: () => void;
+  canUndo: boolean;
   removePerson?: () => void;
 }) {
   const { cloud } = useApp();
-  const [moving, setMoving] = useState(false);
+  const [details, setDetails] = useState(false);
+  const name = functions.find((item) => item.id === card.photo.event)?.name;
   return (
-    <Modal visible animationType="fade" onRequestClose={close}>
+    <Modal visible animationType="fade" onRequestClose={details ? () => setDetails(false) : close}>
       <SafeAreaView style={styles.screen}>
-        <View style={[styles.scroll, { flex: 1 }]}>
+        <View style={mobile.review}>
           <View style={styles.between}>
-            <View style={{ flex: 1 }}>
-              <Text numberOfLines={1} style={styles.title}>{card.photo.filename}</Text>
-              <Text style={styles.meta}>
-                {position} of {total} · {card.photo.event}
+            <Button label="Close" appearance="quiet" onPress={close} />
+            <View style={mobile.reviewTitle}>
+              <Text style={styles.title}>
+                {position} of {total}
+              </Text>
+              <Text style={[styles.meta, count > goal && { color: colors.red }]}>
+                {count} of {goal} kept
               </Text>
             </View>
-            <Button label="Close" onPress={close} />
+            <Button label="Undo" appearance="quiet" disabled={!canUndo} onPress={undo} />
           </View>
+          <ProgressBar value={position} total={total} />
           <Banner text={error} />
-          <Text style={[styles.meta, count > goal && { color: colors.red }]}>
-            {count} of {goal} shortlisted
-          </Text>
           <SwipePhoto
             key={card.photo.id}
             source={cloud.source(card.photo)}
+            nextSource={next ? cloud.source(next.photo) : undefined}
             description={card.photo.filename}
+            decision={card.mine}
             decide={answer}
           />
           <View style={styles.between}>
             <Button
-              label="Previous"
-              disabled={position === 1}
+              label="←"
+              accessibilityLabel="Previous photo"
+              disabled={position <= 1}
               appearance="quiet"
               onPress={() => move(-1)}
             />
-            <Button label="Set event" appearance="quiet" onPress={() => setMoving(!moving)} />
+            <View style={{ flex: 1 }}>
+              <Button
+                label={name ?? 'Photo details'}
+                accessibilityLabel="Photo details"
+                appearance="quiet"
+                onPress={() => setDetails(true)}
+              />
+            </View>
             <Button
-              label="Next"
+              label="→"
+              accessibilityLabel="Next photo"
               disabled={position === total}
               appearance="quiet"
               onPress={() => move(1)}
             />
           </View>
-          {moving && (
-            <View style={styles.row}>
-              {functions.map((value) => (
-                <Button
-                  label={value}
-                  key={value}
-                  selected={value === card.photo.event}
-                  onPress={() => {
-                    change(value);
-                    setMoving(false);
-                  }}
-                />
-              ))}
+          {details && (
+            <View style={mobile.detailBackdrop}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close photo details"
+                style={StyleSheet.absoluteFill}
+                onPress={() => setDetails(false)}
+              />
+              <ScrollView style={mobile.detail} contentContainerStyle={styles.scroll}>
+                <View style={styles.between}>
+                  <Text style={[styles.title, { flex: 1 }]}>{card.photo.filename}</Text>
+                  <Button label="Done" appearance="quiet" onPress={() => setDetails(false)} />
+                </View>
+                <Text style={styles.meta}>Move to a wedding function</Text>
+                <View style={styles.row}>
+                  {functions.map(({ id, name }) => (
+                    <Button
+                      key={id}
+                      label={name}
+                      selected={id === card.photo.event}
+                      onPress={() => {
+                        change(id);
+                        setDetails(false);
+                      }}
+                    />
+                  ))}
+                </View>
+                {removePerson && <Button label="Remove photo from this person" onPress={removePerson} />}
+              </ScrollView>
             </View>
           )}
-          {removePerson && <Button label="Remove photo from this person" onPress={removePerson} />}
         </View>
       </SafeAreaView>
     </Modal>
@@ -783,18 +906,20 @@ function PhotoViewer({
 function GoalEditor({
   list,
   goal,
+  functions,
   close,
   save,
 }: {
   list: AlbumList;
   goal: Goal;
+  functions: FunctionName[];
   close: () => void;
   save: (goal: Goal) => Promise<void>;
 }) {
   const [target, setTarget] = useState(String(goal.target));
   const [events, setEvents] = useState(() =>
     Object.fromEntries(
-      functions.map((value) => [
+      functions.map(({ id: value }) => [
         value,
         goal.events[value] === undefined ? '' : String(goal.events[value]),
       ]),
@@ -807,7 +932,7 @@ function GoalEditor({
     setError('');
     try {
       const sub: Goal['events'] = {};
-      for (const value of functions) if (events[value].trim()) sub[value] = parseGoal(events[value]);
+      for (const { id } of functions) if (events[id]?.trim()) sub[id] = parseGoal(events[id]);
       await save({ target: parseGoal(target), events: sub });
     } catch (error) {
       setError(problemText(error));
@@ -817,13 +942,13 @@ function GoalEditor({
   }
   return (
     <Modal visible animationType="slide" onRequestClose={close}>
-      <Page>
+      <SafeAreaView style={styles.screen}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <Text style={styles.h2}>Goals for {list}</Text>
           <Field label="Photo goal" value={target} onChangeText={setTarget} keyboardType="number-pad" />
-          {functions.map((value) => (
+          {functions.map(({ id: value, name }) => (
             <Field
-              label={value}
+              label={name}
               key={value}
               placeholder="Optional"
               value={events[value]}
@@ -835,7 +960,7 @@ function GoalEditor({
           <Button label="Save goals" appearance="primary" disabled={busy} onPress={() => void submit()} />
           <Button label="Cancel" onPress={close} />
         </ScrollView>
-      </Page>
+      </SafeAreaView>
     </Modal>
   );
 }
@@ -997,18 +1122,44 @@ function PersonRow({
 }
 
 const mobile = StyleSheet.create({
-  header: { gap: 12, paddingBottom: 13 },
-  grid: { paddingHorizontal: 14, paddingTop: 8, paddingBottom: 22, gap: 10 },
-  columns: { gap: 9 },
-  card: {
-    flex: 0.5,
-    borderColor: colors.line,
-    borderWidth: 1,
-    backgroundColor: colors.surface,
-    borderRadius: 11,
-    overflow: 'hidden',
+  header: { gap: 12, paddingBottom: 9 },
+  galleryToolbar: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  grid: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 16, gap: 5 },
+  columns: { gap: 5 },
+  chips: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  footer: {
+    backgroundColor: colors.paper,
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 8,
+    borderTopWidth: 1,
+    borderTopColor: colors.line,
   },
-  thumbnail: { width: '100%', aspectRatio: 1.25, backgroundColor: colors.rose },
-  viewer: { flex: 1, minHeight: 200, backgroundColor: '#291f27', borderRadius: 12, overflow: 'hidden' },
+  review: { flex: 1, paddingHorizontal: 14, paddingTop: 5, paddingBottom: 5, gap: 10 },
+  reviewTitle: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  detailBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#271F2650',
+    justifyContent: 'flex-end',
+  },
+  detail: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    flexGrow: 0,
+    maxHeight: '65%',
+  },
+  approvalRow: { padding: 7, marginBottom: 7 },
+  approvalPhoto: { width: 55, height: 62, borderRadius: 9, backgroundColor: colors.rose },
+  approvalMark: {
+    width: 25,
+    height: 25,
+    borderRadius: 13,
+    borderWidth: 1,
+    borderColor: colors.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 6,
+  },
   face: { width: 46, height: 46, borderRadius: 23, backgroundColor: colors.rose },
 });

@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Choice } from '../../shared/domain.ts';
 import photos from '../media/practice-photos.json';
 import { SwipePhoto } from './SwipePhoto.tsx';
-import { Button, styles } from './ui.tsx';
+import { Button, ProgressBar, styles } from './ui.tsx';
 
 export function Practice({ close, create }: { close: () => void; create: () => void }) {
   const [choices, setChoices] = useState<Choice[]>([]);
@@ -20,9 +20,13 @@ export function Practice({ close, create }: { close: () => void; create: () => v
           </View>
           {i < photos.length ? (
             <>
-              <Text style={styles.body}>
-                Sample {i + 1} of {photos.length} · {kept} kept
-              </Text>
+              <View style={styles.between}>
+                <Text style={styles.meta}>
+                  Sample {i + 1} of {photos.length}
+                </Text>
+                <Text style={styles.meta}>{kept} kept</Text>
+              </View>
+              <ProgressBar value={i + 1} total={photos.length} />
               <Text style={styles.title}>
                 {
                   [
@@ -35,7 +39,8 @@ export function Practice({ close, create }: { close: () => void; create: () => v
               <SwipePhoto
                 key={i}
                 source={photos[i]}
-                description={['Wedding rings', 'Bridal bouquet', 'The ceremony'][i]}
+                nextSource={photos[i + 1]}
+                description={['Mehendi and marigolds', 'Wedding ceremony', 'Flowers at the reception'][i]}
                 decide={(choice) =>
                   setChoices((before) => (before.length === i ? [...before, choice] : before))
                 }

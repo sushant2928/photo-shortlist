@@ -1,7 +1,9 @@
 import type * as SQLite from 'expo-sqlite';
 import {
+  albumFunctions,
   localActor,
   makeGoals,
+  withFunctionName,
   type Album,
   type AlbumList,
   type Decision,
@@ -164,9 +166,7 @@ export class MobileStore {
       id,
       record.owner,
     );
-    const aggregated = new Map(
-      result.votes.map((v) => [v.list + ':' + v.photoId + ':' + v.memberId, v]),
-    );
+    const aggregated = new Map(result.votes.map((v) => [v.list + ':' + v.photoId + ':' + v.memberId, v]));
     for (const vote of decisions) {
       const key = vote.list + ':' + vote.photoId + ':' + vote.memberId;
       if (vote.op || !aggregated.has(key) || vote.version >= aggregated.get(key)!.version)
@@ -342,6 +342,9 @@ export class MobileStore {
 
   async function(id: string, photo: string, event: WeddingFunction) {
     await this.write(async (tx) => {
+      const album = await tx.getFirstAsync<AlbumRecord>('SELECT * FROM albums WHERE id=?', id);
+      if (!album || !albumFunctions(JSON.parse(album.data)).some((item) => item.id === event))
+        throw new Error('Choose a function from this album.');
       const record = await tx.getFirstAsync<{ data: string }>(
         'SELECT data FROM files WHERE id=? AND album=?',
         photo,
@@ -350,6 +353,16 @@ export class MobileStore {
       if (!record) return;
       const data: Photo = JSON.parse(record.data);
       await tx.runAsync('UPDATE files SET data=? WHERE id=?', JSON.stringify({ ...data, event }), photo);
+    });
+  }
+
+  saveFunctionName(id: string, functionId: WeddingFunction, name: string) {
+    return this.write(async (tx) => {
+      const record = await tx.getFirstAsync<AlbumRecord>('SELECT * FROM albums WHERE id=?', id);
+      if (record?.mode !== 'local') throw new Error('This album is unavailable.');
+      const album = JSON.parse(record.data) as Album;
+      album.functionNames = withFunctionName(album, functionId, name);
+      await tx.runAsync('UPDATE albums SET data=? WHERE id=?', JSON.stringify(album), id);
     });
   }
 
